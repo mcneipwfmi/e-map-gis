@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>E Map</title>
+
+    <!-- Leaflet CSS (map styling) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Our own stylesheet. url_for() builds the correct /static/... path -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+
+    <!-- ================= TOP HEADER ================= -->
+    <header class="app-header">
+        <h1>E Map</h1>
+        <p>Emergency Services &amp; Pharmacy Coverage Buffer System</p>
+    </header>
+
+    <!-- ================= DASHBOARD ================= -->
+    <main class="dashboard">
+
+        <!-- The map fills the page; the address panel floats on top of it -->
+        <div id="map"></div>
+
+        <!-- ============ FLOATING ADDRESS ASSISTANT ============
+             The governorate narrows the search, then you type the city
+             or district and pick it from a live suggestion list. The
+             street and building number make the lookup more precise. -->
+        <section class="finder-panel">
+            <h2>Where are you?</h2>
+            <p class="hint">Choose what the map shows (all facilities, hospitals
+               only or pharmacies only), then say where you are: pick a point
+               on the map, share your position, or type a city / district with
+               your street and building number. The map finds the closest
+               facility and the driving track to it.</p>
+
+            <!-- ===== Map filter: hospitals / pharmacies / both =====
+                 The chips change what is drawn on the map AND what
+                 "Find nearest" looks for. -->
+            <div class="map-filter">
+                <span class="filter-label">Show on the map</span>
+                <div class="filter-chips" role="group" aria-label="Facility filter">
+                    <button type="button" class="chip active" data-category="">All</button>
+                    <button type="button" class="chip" data-category="Hospital">Hospitals</button>
+                    <button type="button" class="chip" data-category="Pharmacy">Pharmacies</button>
+                </div>
+                <p id="facility-count" class="facility-count">Loading facilities...</p>
+            </div>
+
+            <!-- ===== Start point: the "from" side of the route ===== -->
+            <div class="start-point">
+                <button id="pick-start-btn" type="button">Pick start point on the map</button>
+                <p id="start-point-info" class="start-info" hidden></p>
+            </div>
+
+            <div class="wizard">
+                <label for="w-governorate">1. Governorate <span class="optional">(optional - narrows the list)</span></label>
+                <select id="w-governorate">
+                    <option value="">All Egypt</option>
+                </select>
+
+                <label for="w-place">2. City / district / neighbourhood</label>
+                <div class="search-row">
+                    <input id="w-place" type="text" autocomplete="off"
+                           placeholder="e.g. Zamalek, Smouha, or 30.0610, 31.2200" />
+                    <ul id="place-suggestions" class="suggestions" hidden></ul>
+                </div>
+
+                <label for="w-street">3. Street <span class="optional">(optional)</span></label>
+                <input id="w-street" type="text" autocomplete="off"
+                       placeholder="e.g. El Geish Street" />
+
+                <label for="w-number">4. Building number <span class="optional">(optional)</span></label>
+                <input id="w-number" type="text" inputmode="numeric" autocomplete="off"
+                       placeholder="e.g. 12" />
+            </div>
+
+            <div class="search-controls">
+                <button id="search-btn" type="button">Find nearest</button>
+                <button id="locate-btn" type="button" class="secondary">Use my location</button>
+            </div>
+
+            <!-- The answer from /api/nearest is written in here -->
+            <div id="finder-result" class="finder-result" hidden></div>
+        </section>
+    </main>
+
+    <!-- Leaflet JS library -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        /* =========================================================
+           1) CREATE THE MAP
+           ========================================================= */
+        const map = L.map("map").setView([26.8206, 30.8025], 6);
+
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        /* =========================================================
+           2) SMALL HELPERS
+           ========================================================= */
+        function formatDistance(meters) {
+            if (meters >= 1000) {
+                return (meters / 1000).toFixed(1) + " km";
+            }
+            return meters + " m";
+        }
+
+        // Straight-line distance between two points in meters. The same
+        // Haversine idea the backend uses, needed here when the user clicks
+        // a pin instead of asking the database for the nearest one.
+        function haversineMeters(lat1, lon1, lat2, lon2) {
+            const earthRadius = 6371000;                 // meters
+            const toRadians = Math.PI / 180;
+
+            const dLat = (lat2 - lat1) * toRadians;
+            const dLon = (lon2 - lon1) * toRadians;
+
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * toRadians) * Math.cos(lat2 * toRadians) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+            return 2 * earthRadius * Math.asin(Math.sqrt(a));
+        }
+
+        function escapeHtml(value) {
+            const div = document.createElement("div");
+            div.textContent = value === null || value === undefined ? "" : value;
+            return div.innerHTML;
+        }
+
+        // Joins the parts that are not empty with ", "
+        function addressLine(parts) {
+            return parts.filter(Boolean).join(", ");
+        }
+
+        /* =========================================================
+           3) DRAW ONE FACILITY (marker only - no buffer circles)
+           ========================================================= */
+        const allLayers = [];
+        const markersById = {};
+
+        // One colour per category: hospitals are red, pharmacies are blue
+        const HOSPITAL_COLOUR = "#d32f2f";
+        const PHARMACY_COLOUR = "#1565c0";
+
+        // The pin is drawn by us (a small SVG teardrop) so the colour can
+        // change with the category; Leaflet's own marker is always blue.
+        function facilityIcon(category) {
+            const colour = category === "Hospital" ? HOSPITAL_COLOUR : PHARMACY_COLOUR;
+
+            const pin =
+                '<svg width="26" height="38" viewBox="0 0 26 38">' +
+                    '<path d="M13 37C13 37 25 22.5 25 13.5 25 6.6 19.6 1 13 1' +
+                        'S1 6.6 1 13.5C1 22.5 13 37 13 37Z" ' +
+                        'fill="' + colour + '" stroke="#ffffff" stroke-width="2"/>' +
+                    '<circle cx="13" cy="13.5" r="4.5" fill="#ffffff"/>' +
+                '</svg>';
+
+            return L.divIcon({
+                className: "facility-pin",   // removes the default white box
+                html: pin,
+                iconSize: [26, 38],
+                iconAnchor: [13, 37],        // the tip of the pin is the point
+                popupAnchor: [0, -32]
+            });
+        }
+
+        function drawFacility(facility) {
+            const marker = L.marker(
+                [facility.latitude, facility.longitude],
+                { icon: facilityIcon(facility.category) }
+            ).addTo(map);
+
+            marker.bindPopup(
+                '<div class="popup">' +
+                    '<h3>' + escapeHtml(facility.name) + '</h3>' +
+                    '<p><strong>Category:</strong> ' + escapeHtml(facility.category) +
+                        ' <span class="category-dot" style="background:' +
+                        (facility.category === "Hospital" ? HOSPITAL_COLOUR : PHARMACY_COLOUR) +
+                        '"></span></p>' +
+                    '<p><strong>Phone:</strong> ' +
+                        escapeHtml(facility.phone || "not listed") + '</p>' +
+                '</div>'
+            );
+
+            // Remember what this pin is, so the filter can show or hide it
+            marker.facilityCategory = facility.category;
+
+            // When a green start dot is on the map, clicking any pin draws
+            // the way from that dot to this facility.
+            marker.on("click", function () {
+                if (startPoint) {
+                    routeToFacility(facility);
+                }
+            });
+
+            markersById[facility.id] = marker;
+            allLayers.push(marker);
+        }
+
+        /* =========================================================
+           4) LOAD THE FACILITIES + REMEMBER THE CENTRE OF EACH AREA
+           The area names that appear in facility names ("... - Smouha")
+           give us a small atlas with real coordinates, so a known area
+           can be answered instantly without any internet lookup.
+           ========================================================= */
+        const areaCentres = {};   // "smouha" -> { label, lat, lon }
+
+        function rememberAreaCentres(facilities) {
+            const groups = {};
+
+            facilities.forEach(function (facility) {
+                const parts = facility.name.split(" - ");
+                if (parts.length < 2) { return; }
+
+                const label = parts[parts.length - 1].trim();
+                const key = label.toLowerCase();
+
+                if (!groups[key]) { groups[key] = { label: label, points: [] }; }
+                groups[key].points.push([facility.latitude, facility.longitude]);
+            });
+
+            Object.keys(groups).forEach(function (key) {
+                const points = groups[key].points;
+                areaCentres[key] = {
+                    label: groups[key].label,
+                    lat: points.reduce(function (sum, p) { return sum + p[0]; }, 0) / points.length,
+                    lon: points.reduce(function (sum, p) { return sum + p[1]; }, 0) / points.length
+                };
+            });
+        }
+
+        async function loadFacilities() {
+            try {
+                const response = await fetch("/api/facilities");
+
+                if (!response.ok) {
+                    const problem = await response.json().catch(function () { return {}; });
+                    throw new Error(problem.error || ("Server returned " + response.status));
+                }
+
+                const facilities = await response.json();
+
+                if (facilities.length === 0) {
+                    showFinderMessage("No facilities found. Did you run database.sql?", true);
+                    return;
+                }
+
+                facilities.forEach(drawFacility);
+                rememberAreaCentres(facilities);
+                applyFilter("");   // start with everything visible
+                map.fitBounds(L.featureGroup(allLayers).getBounds().pad(0.1));
+
+            } catch (error) {
+                showFinderMessage("Could not load facilities: " + error.message, true);
+                console.error("Failed to load /api/facilities:", error);
+            }
+        }
+
+        /* =========================================================
+           4b) MAP FILTER - hospitals only, pharmacies only, or both
+           One list of markers is loaded once; the chips only add or
+           remove markers from the map, they never reload the data.
+           ========================================================= */
+        let currentFilter = "";   // "", "Hospital" or "Pharmacy"
+
+        const filterChips = document.querySelectorAll(".filter-chips .chip");
+        const countLine = document.getElementById("facility-count");
+
+        function applyFilter(category) {
+            currentFilter = category;
+
+            let hospitals = 0;
+            let pharmacies = 0;
+
+            filterChips.forEach(function (chip) {
+                chip.classList.toggle(
+                    "active", chip.getAttribute("data-category") === category
+                );
+            });
+
+            allLayers.forEach(function (marker) {
+                if (marker.facilityCategory === "Hospital") {
+                    hospitals++;
+                } else {
+                    pharmacies++;
+                }
+
+                const show = category === "" || marker.facilityCategory === category;
+
+                if (show && !map.hasLayer(marker)) {
+                    marker.addTo(map);
+                } else if (!show && map.hasLayer(marker)) {
+                    map.removeLayer(marker);
+                }
+            });
+
+            if (category === "Hospital") {
+                countLine.textContent = hospitals + " hospitals on the map";
+            } else if (category === "Pharmacy") {
+                countLine.textContent = pharmacies + " pharmacies on the map";
+            } else {
+                countLine.textContent = hospitals + " hospitals + " +
+                    pharmacies + " pharmacies on the map";
+            }
+        }
+
+        filterChips.forEach(function (chip) {
+            chip.addEventListener("click", function () {
+                applyFilter(chip.getAttribute("data-category"));
+            });
+        });
+
+        /* =========================================================
+           4c) START POINT - where the route starts from
+           "Pick start point" turns the map into a picking mode: one
+           click puts a green dot there. The dot can be dragged, and it
+           is the "from" side of every route.
+           ========================================================= */
+        let startPoint = null;     // { lat, lon } or null
+        let startLabel = "";
+        let startMarker = null;
+        let pickingStart = false;
+
+        const mapBox = document.getElementById("map");
+        const pickStartBtn = document.getElementById("pick-start-btn");
+        const startInfo = document.getElementById("start-point-info");
+
+        function startIcon() {
+            const dot =
+                '<svg width="30" height="30" viewBox="0 0 30 30">' +
+                    '<circle cx="15" cy="15" r="12" fill="#0f9d58" ' +
+                        'stroke="#ffffff" stroke-width="3"/>' +
+                    '<circle cx="15" cy="15" r="4" fill="#ffffff"/>' +
+                '</svg>';
+
+            return L.divIcon({
+                className: "start-pin",
+                html: dot,
+                iconSize: [30, 30],
+                iconAnchor: [15, 15],
+                popupAnchor: [0, -14]
+            });
+        }
+
+        // Put (or move) the green start dot. The search box is left alone.
+        function markStart(lat, lon, label) {
+            startPoint = { lat: lat, lon: lon };
+            startLabel = label || "your start point";
+
+            if (startMarker) {
+                map.removeLayer(startMarker);
+            }
+
+            startMarker = L.marker([lat, lon], {
+                icon: startIcon(),
+                draggable: true,
+                zIndexOffset: 1000
+            }).addTo(map).bindPopup("Start point - drag me to move it");
+
+            // Dragging the dot moves the start of the route with it
+            startMarker.on("dragend", function () {
+                const moved = startMarker.getLatLng();
+                startPoint = { lat: moved.lat, lon: moved.lng };
+                startLabel = "the point you picked";
+                showStartInfo();
+                findNearest(moved.lat, moved.lng, currentFilter,
+                    startLabel, "the point you picked");
+            });
+
+            showStartInfo();
+        }
+
+        // Same as markStart, but also writes the coordinates in the box
+        function setStartPoint(lat, lon, label) {
+            markStart(lat, lon, label);
+
+            placeInput.value = lat.toFixed(5) + ", " + lon.toFixed(5);
+            chosenPlace = null;
+            renderSuggestions([]);
+            stopPicking();
+        }
+
+        function showStartInfo() {
+            startInfo.hidden = false;
+            startInfo.innerHTML =
+                "Start: <strong>" + startPoint.lat.toFixed(5) + ", " +
+                startPoint.lon.toFixed(5) + "</strong>" +
+                " <button type=\"button\" id=\"clear-start\">Clear</button>";
+
+            document.getElementById("clear-start").addEventListener("click", clearStartPoint);
+        }
+
+        function clearStartPoint() {
+            if (startMarker) {
+                map.removeLayer(startMarker);
+                startMarker = null;
+            }
+
+            startPoint = null;
+            startInfo.hidden = true;
+            startInfo.innerHTML = "";
+        }
+
+        function startPicking() {
+            pickingStart = true;
+            mapBox.classList.add("picking");
+            pickStartBtn.classList.add("active");
+            pickStartBtn.textContent = "Click the map to place the start point";
+        }
+
+        function stopPicking() {
+            pickingStart = false;
+            mapBox.classList.remove("picking");
+            pickStartBtn.classList.remove("active");
+            pickStartBtn.textContent = "Pick start point on the map";
+        }
+
+        pickStartBtn.addEventListener("click", function () {
+            if (pickingStart) {
+                stopPicking();
+            } else {
+                startPicking();
+            }
+        });
+
+        // One click on the map while picking = the new start point
+        map.on("click", function (event) {
+            if (!pickingStart) { return; }
+
+            setStartPoint(event.latlng.lat, event.latlng.lng, "the point you picked");
+            findNearest(event.latlng.lat, event.latlng.lng, currentFilter,
+                startLabel, "the point you picked");
+        });
+
+        /* =========================================================
+           5) THE LIST OF PLACES, GOVERNORATE BY GOVERNORATE
+           In the five urban governorates (Cairo, Giza, Alexandria,
+           Port Said, Suez) the second level really is a district, so
+           Zamalek is listed as a district of Cairo - not as a city.
+           In the other governorates the second level is the city /
+           markaz, which is what those governorates actually contain.
+           ========================================================= */
+        const GOVERNORATES = [
+            { name: "Cairo", lat: 30.0444, lon: 31.2357, areaType: "district", places: [
+                "Downtown", "Abdin", "Mouski", "Zamalek", "Garden City", "Bulaq",
+                "Shubra", "Rod El Farag", "El Sahel", "El Sharabia", "El Wayli",
+                "Hadayek El Kobba", "El Marg", "Ain Shams", "El Matareya", "El Salam",
+                "El Nozha", "Nasr City", "Heliopolis", "El Zeitoun", "Abbassia",
+                "Sayeda Zeinab", "El Khalifa", "Old Cairo", "El Manial", "El Mokattam",
+                "Helwan", "El Maadi", "El Basatin", "Dar El Salam", "New Cairo",
+                "El Shorouk", "Badr City", "15 May City", "El Qatamiya", "Al Rehab",
+                "Madinaty" ] },
+            { name: "Giza", lat: 30.0131, lon: 31.2089, areaType: "district", places: [
+                "Giza", "Dokki", "Agouza", "Mohandessin", "Imbaba",
+                "Bulaq El Dakrour", "Haram", "Faisal", "Talbiya", "Omraniya",
+                "Al Ayat", "Al Badrasheen", "Al Saf", "Atfih", "Al Hawamdeya",
+                "Sheikh Zayed", "6th of October" ] },
+            { name: "Alexandria", lat: 31.2001, lon: 29.9187, areaType: "district", places: [
+                "Alexandria", "El Montazah", "El Amreya", "El Agami", "El Attarin",
+                "El Gomrok", "El Manshiya", "Moharam Bek", "Karmouz", "Sidi Gaber",
+                "Sidi Bishr", "Smouha", "Miami", "El Raml", "El Ibrahimiya",
+                "Gianaclis", "El Max", "El Dekheila", "Borg El Arab", "Abu Qir" ] },
+            { name: "Port Said", lat: 31.2653, lon: 32.3019, areaType: "district", places: [
+                "El Sharq", "El Manakh", "El Arab", "El Zohour", "El Dawahi",
+                "Port Fouad", "El Ganoub" ] },
+            { name: "Suez", lat: 29.9668, lon: 32.5498, areaType: "district", places: [
+                "Suez City", "Al Arba'een", "Al Ganayen", "Ataqa", "Faisal",
+                "Al Adabiya" ] },
+            { name: "Ismailia", lat: 30.6043, lon: 32.2715, areaType: "city", places: [
+                "Ismailia", "Fayed", "Abu Suwayr", "Qantara East", "Qantara West",
+                "Tell El Kebir" ] },
+            { name: "Damietta", lat: 31.4165, lon: 31.8133, areaType: "city", places: [
+                "Damietta", "New Damietta", "Faraskour", "Kafr Saad", "El Zarqa",
+                "Ras El Bar", "Kafr El Battikh" ] },
+            { name: "Dakahlia", lat: 31.0409, lon: 31.3785, areaType: "city", places: [
+                "Mansoura", "Talkha", "Mit Ghamr", "Belqas", "Dekernes", "Aga",
+                "Sherbin", "Minyat El Nasr", "Gamasa", "Nabroh", "Bani Ebeid",
+                "Temay El Amdeed" ] },
+            { name: "Sharqia", lat: 30.5877, lon: 31.5020, areaType: "city", places: [
+                "Zagazig", "Bilbeis", "10th of Ramadan", "Abu Hammad", "Abu Kebir",
+                "Fakuos", "Hehia", "Kafr Saqr", "Minya El Qamh",
+                "Mashtoul El Souq", "Deyarb Negm" ] },
+            { name: "Qalyubia", lat: 30.4598, lon: 31.1845, areaType: "city", places: [
+                "Banha", "Shubra El Kheima", "Qalyub", "Qanater El Khayreya",
+                "Khanka", "Kafr Shukr", "Toukh", "Shebin El Qanater", "Qaha" ] },
+            { name: "Kafr El Sheikh", lat: 31.1107, lon: 30.9388, areaType: "city", places: [
+                "Kafr El Sheikh", "Desouk", "Fuwwah", "Baltim", "Metoubes",
+                "Sidi Salem", "Riyadh", "Qallin", "Hamool" ] },
+            { name: "Gharbia", lat: 30.7865, lon: 31.0004, areaType: "city", places: [
+                "Tanta", "Mahalla El Kubra", "Kafr El Zayat", "Zefta", "Samannoud",
+                "El Santa", "Qutour", "Bassioun" ] },
+            { name: "Monufia", lat: 30.5556, lon: 31.0090, areaType: "city", places: [
+                "Shibin El Kom", "Menouf", "Ashmoun", "Quesna", "Tala", "Bagour",
+                "El Shohada", "Sadat City", "Berket El Sabaa" ] },
+            { name: "Beheira", lat: 31.0347, lon: 30.4699, areaType: "city", places: [
+                "Damanhour", "Kafr El Dawwar", "Rosetta", "Abu Hummus",
+                "Itay El Barud", "Kom Hamada", "Shubrakhit", "Edku",
+                "El Mahmoudia", "Nubaria", "Wadi El Natrun", "Abu El Matamir",
+                "Hosh Issa", "El Delengat", "Rahmaniya" ] },
+            { name: "Fayoum", lat: 29.3084, lon: 30.8428, areaType: "city", places: [
+                "Fayoum", "Ibshway", "Sinnuris", "Tamiya", "Itsa",
+                "Yousef El Sediq" ] },
+            { name: "Beni Suef", lat: 29.0661, lon: 31.0994, areaType: "city", places: [
+                "Beni Suef", "Nasser", "Ihnasia", "Biba", "Somosta", "Al Fashn",
+                "Wasta" ] },
+            { name: "Minya", lat: 28.0871, lon: 30.7618, areaType: "city", places: [
+                "Minya", "Mallawi", "Samalout", "Beni Mazar", "Abu Qurqas",
+                "Deir Mawas", "Maghagha", "Matay" ] },
+            { name: "Asyut", lat: 27.1809, lon: 31.1837, areaType: "city", places: [
+                "Asyut", "Dairut", "Qusiya", "Manfalut", "Abnoub", "Abutig",
+                "Sedfa", "El Badari", "Sahel Selim", "El Ghanaim" ] },
+            { name: "Sohag", lat: 26.5591, lon: 31.6957, areaType: "city", places: [
+                "Sohag", "Girga", "Tahta", "Tima", "Juhayna", "El Balyana",
+                "El Maragha", "Dar El Salam", "Sakulta", "El Mansha" ] },
+            { name: "Qena", lat: 26.1551, lon: 32.7160, areaType: "city", places: [
+                "Qena", "Nag Hammadi", "Qift", "Qus", "Deshna", "Abu Tesht",
+                "Farshout", "Naqada" ] },
+            { name: "Luxor", lat: 25.6872, lon: 32.6396, areaType: "city", places: [
+                "Luxor", "Esna", "Armant", "Bayadiya", "Toud" ] },
+            { name: "Aswan", lat: 24.0889, lon: 32.8998, areaType: "city", places: [
+                "Aswan", "Kom Ombo", "Edfu", "Daraw", "Nasr El Nuba",
+                "Abu Simbel" ] },
+            { name: "Red Sea", lat: 27.2579, lon: 33.8116, areaType: "city", places: [
+                "Hurghada", "Safaga", "Quseir", "Marsa Alam", "Ras Ghareb",
+                "Shalateen", "Halaib", "El Gouna" ] },
+            { name: "New Valley", lat: 25.4514, lon: 30.5464, areaType: "city", places: [
+                "Kharga", "Dakhla", "Farafra", "Baris", "Mut" ] },
+            { name: "Matrouh", lat: 31.3543, lon: 27.2373, areaType: "city", places: [
+                "Marsa Matruh", "El Alamein", "Sidi Barrani", "Siwa", "Dabaa",
+                "Negaila", "El Hamam", "Salloum" ] },
+            { name: "North Sinai", lat: 31.1316, lon: 33.7983, areaType: "city", places: [
+                "El Arish", "Bir El Abd", "Sheikh Zuweid", "Rafah", "Hassana",
+                "Nekhel" ] },
+            { name: "South Sinai", lat: 27.9158, lon: 34.3300, areaType: "city", places: [
+                "Sharm El Sheikh", "Dahab", "Nuweibaa", "El Tor",
+                "Saint Catherine", "Ras Sedr", "Abu Zenima", "Taba" ] }
+        ];
+
+        const govSelect = document.getElementById("w-governorate");
+        const placeInput = document.getElementById("w-place");
+        const suggestionBox = document.getElementById("place-suggestions");
+        const streetInput = document.getElementById("w-street");
+        const numberInput = document.getElementById("w-number");
+
+        GOVERNORATES.forEach(function (governorate) {
+            const option = document.createElement("option");
+            option.value = governorate.name;
+            option.textContent = governorate.name;
+            govSelect.appendChild(option);
+        });
+
+        /* =========================================================
+           6) TYPE-AHEAD SUGGESTIONS
+           As soon as something is typed in the city / district box,
+           we look through the governorate lists and show the matches
+           immediately - no network needed. Choosing a governorate
+           only filters this list; it is never required.
+           ========================================================= */
+        let suggestionItems = [];
+        let activeSuggestion = -1;
+        let chosenPlace = null;   // { label, gov, type, lat, lon } or null
+
+        // 0 = exact, 1 = starts with, 2 = a word starts with, 3 = contains
+        function matchRank(label, query) {
+            if (label === query) { return 0; }
+            if (label.indexOf(query) === 0) { return 1; }
+
+            const words = label.split(/[\s,\-()]+/);
+            for (let i = 0; i < words.length; i++) {
+                if (words[i].indexOf(query) === 0) { return 2; }
+            }
+
+            return label.indexOf(query) > 0 ? 3 : -1;
+        }
+
+        function findPlaceSuggestions(text) {
+            const query = text.trim().toLowerCase();
+            if (query === "") { return []; }
+
+            const matches = [];
+
+            GOVERNORATES.forEach(function (governorate) {
+                // If a governorate is chosen, only look inside it
+                if (govSelect.value && governorate.name !== govSelect.value) { return; }
+
+                governorate.places.forEach(function (place) {
+                    const rank = matchRank(place.toLowerCase(), query);
+                    if (rank >= 0) {
+                        matches.push({
+                            label: place,
+                            gov: governorate.name,
+                            type: governorate.areaType,
+                            rank: rank
+                        });
+                    }
+                });
+            });
+
+            matches.sort(function (a, b) {
+                if (a.rank !== b.rank) { return a.rank - b.rank; }
+                return a.label.length - b.label.length;
+            });
+
+            return matches.slice(0, 8);
+        }
+
+        function renderSuggestions(list) {
+            suggestionItems = list;
+            activeSuggestion = -1;
+            suggestionBox.innerHTML = "";
+
+            if (list.length === 0) {
+                suggestionBox.hidden = true;
+                return;
+            }
+
+            list.forEach(function (place, index) {
+                const item = document.createElement("li");
+                item.textContent = place.label;
+
+                const kind = document.createElement("small");
+                kind.textContent = place.type + ", " + place.gov;
+                item.appendChild(kind);
+
+                // mousedown (not click) so the text box keeps its focus
+                item.addEventListener("mousedown", function (event) {
+                    event.preventDefault();
+                    chooseSuggestion(index);
+                });
+
+                suggestionBox.appendChild(item);
+            });
+
+            suggestionBox.hidden = false;
+        }
+
+        function highlightSuggestion(index) {
+            const items = document.querySelectorAll("#place-suggestions li");
+            if (items.length === 0) { return; }
+
+            activeSuggestion = (index + items.length) % items.length;
+
+            items.forEach(function (item, i) {
+                item.classList.toggle("active", i === activeSuggestion);
+            });
+        }
+
+        // Picking a suggestion fills the box and searches straight away
+        function chooseSuggestion(index) {
+            const place = suggestionItems[index];
+            if (!place) { return; }
+
+            placeInput.value = place.label;
+            renderSuggestions([]);
+
+            const known = areaCentres[place.label.toLowerCase()];
+
+            chosenPlace = {
+                label: place.label,
+                gov: place.gov,
+                type: place.type,
+                lat: known ? known.lat : null,
+                lon: known ? known.lon : null
+            };
+
+            searchMyAddress();
+        }
+
+        placeInput.addEventListener("input", function () {
+            chosenPlace = null;
+            renderSuggestions(findPlaceSuggestions(placeInput.value));
+        });
+
+        placeInput.addEventListener("keydown", function (event) {
+            if (event.key === "ArrowDown") {
+                event.preventDefault();
+                highlightSuggestion(activeSuggestion + 1);
+            } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                highlightSuggestion(activeSuggestion - 1);
+            } else if (event.key === "Enter") {
+                event.preventDefault();
+                if (activeSuggestion >= 0) {
+                    chooseSuggestion(activeSuggestion);
+                } else {
+                    searchMyAddress();
+                }
+            } else if (event.key === "Escape") {
+                renderSuggestions([]);
+            }
+        });
+
+        // Clicking outside the box closes the suggestions
+        document.addEventListener("click", function (event) {
+            if (!event.target.closest(".search-row")) {
+                renderSuggestions([]);
+            }
+        });
+
+        // Changing the governorate starts a fresh search list
+        govSelect.addEventListener("change", function () {
+            chosenPlace = null;
+            renderSuggestions(findPlaceSuggestions(placeInput.value));
+        });
+
+        /* =========================================================
+           7) TURN THE ANSWER INTO COORDINATES
+           The most precise version is tried first:
+             building number + street + place + governorate
+             street + place + governorate
+             place + governorate
+             governorate
+           The card shows which level actually matched, so the answer
+           never pretends to know a street it could not find.
+           ========================================================= */
+        /* =========================================================
+           6b) A POSITION THE USER TYPES
+           The search box also accepts raw coordinates, so the user can
+           hand the map their exact position instead of a place name:
+             30.0610, 31.2200      30.0610 31.2200      30.0610;31.2200
+           ========================================================= */
+        function parseTypedPosition(text) {
+            // two numbers separated by a comma, a semicolon or spaces
+            const match = String(text).trim().match(
+                /^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/
+            );
+
+            if (!match) { return null; }
+
+            const lat = Number(match[1]);
+            const lon = Number(match[2]);
+
+            // Reject impossible points such as 300, 500
+            if (!isFinite(lat) || !isFinite(lon)) { return null; }
+            if (lat < -90 || lat > 90 || lon < -180 || lon > 180) { return null; }
+
+            return { lat: lat, lon: lon };
+        }
+
+        // Turn a typed position back into a readable address
+        async function reverseGeocodePlace(lat, lon) {
+            const url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
+                "&lat=" + lat + "&lon=" + lon;
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error("the reverse lookup returned status " + response.status);
+            }
+
+            const place = await response.json();
+            if (!place || !place.display_name) {
+                throw new Error("no address for these coordinates");
+            }
+
+            // Keep it short: "Zamalek, Cairo, Egypt", not the whole string
+            return place.display_name.split(",").slice(0, 3).join(",").trim();
+        }
+
+        async function geocodePlace(text) {
+            const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1" +
+                "&countrycodes=eg&q=" + encodeURIComponent(text);
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error("the address lookup returned status " + response.status);
+            }
+
+            const places = await response.json();
+            if (places.length === 0) {
+                throw new Error("no match for \"" + text + "\"");
+            }
+
+            return { lat: Number(places[0].lat), lon: Number(places[0].lon) };
+        }
+
+        async function locateMyAddress() {
+            const governorate = GOVERNORATES.find(function (gov) {
+                return gov.name === govSelect.value;
+            });
+
+            const place = placeInput.value.trim();
+            const street = streetInput.value.trim();
+            const number = numberInput.value.trim();
+
+            const govName = governorate ? governorate.name : "";
+
+            if (!place && !govName) {
+                throw new Error("Type a city or district, or choose a governorate first.");
+            }
+
+            // If the box holds a position (two numbers), use it exactly as
+            // it is - no name lookup can be more precise than the point.
+            const typed = parseTypedPosition(place);
+
+            if (typed) {
+                const coords = typed.lat.toFixed(5) + ", " + typed.lon.toFixed(5);
+                let typedLabel = coords;
+
+                try {
+                    typedLabel = (await reverseGeocodePlace(typed.lat, typed.lon)) +
+                        " (" + coords + ")";
+                } catch (error) {
+                    // The point is still good without its street name
+                    console.warn("Reverse geocode failed:", error);
+                }
+
+                return {
+                    lat: typed.lat,
+                    lon: typed.lon,
+                    level: "the coordinates you typed",
+                    label: typedLabel
+                };
+            }
+
+            const labelBase = addressLine([place, govName]);
+
+            // Fast path: we already know where this district / city is
+            if (chosenPlace && chosenPlace.lat !== null &&
+                chosenPlace.label.toLowerCase() === place.toLowerCase()) {
+                return {
+                    lat: chosenPlace.lat,
+                    lon: chosenPlace.lon,
+                    level: chosenPlace.type + " centre",
+                    label: addressLine([place, govName])
+                };
+            }
+
+            const attempts = [];
+
+            if (street) {
+                if (number) {
+                    attempts.push({
+                        level: "street and number",
+                        text: addressLine([number + " " + street, place, govName, "Egypt"]),
+                        label: addressLine([number + " " + street, place, govName])
+                    });
+                }
+                attempts.push({
+                    level: "street",
+                    text: addressLine([street, place, govName, "Egypt"]),
+                    label: addressLine([street, place, govName])
+                });
+            }
+
+            if (place) {
+                attempts.push({
+                    level: "place",
+                    text: addressLine([place, govName, "Egypt"]),
+                    label: labelBase
+                });
+            }
+
+            if (govName) {
+                attempts.push({
+                    level: "governorate",
+                    text: addressLine([govName, "Egypt"]),
+                    label: govName
+                });
+            }
+
+            for (let i = 0; i < attempts.length; i++) {
+                try {
+                    const point = await geocodePlace(attempts[i].text);
+                    return {
+                        lat: point.lat,
+                        lon: point.lon,
+                        level: attempts[i].level,
+                        label: attempts[i].label
+                    };
+                } catch (error) {
+                    console.warn("Address attempt failed:", attempts[i].text, error);
+                }
+            }
+
+            // Offline fallback: a known area centre, then the governorate
+            const known = areaCentres[place.toLowerCase()];
+
+            if (known) {
+                return {
+                    lat: known.lat,
+                    lon: known.lon,
+                    level: "area centre (address lookup unavailable)",
+                    label: labelBase
+                };
+            }
+
+            if (governorate) {
+                return {
+                    lat: governorate.lat,
+                    lon: governorate.lon,
+                    level: "governorate centre (address lookup unavailable)",
+                    label: labelBase || govName
+                };
+            }
+
+            throw new Error("Could not find that place. Try another spelling or pick from the list.");
+        }
+
+        /* =========================================================
+           8) NEAREST FACILITY + DRIVING TRACK
+           ========================================================= */
+        let userMarker = null;
+        let userLine = null;
+        let routeLayers = [];
+        let searchToken = 0;
+
+        const finderBox = document.getElementById("finder-result");
+
+        function showFinderMessage(text, isError) {
+            finderBox.hidden = false;
+            finderBox.innerHTML = "<p>" + escapeHtml(text) + "</p>";
+            finderBox.classList.toggle("error", Boolean(isError));
+        }
+
+        async function getRoadRoute(fromLat, fromLon, toLat, toLon) {
+            const url = "https://router.project-osrm.org/route/v1/driving/" +
+                fromLon + "," + fromLat + ";" + toLon + "," + toLat +
+                "?overview=full&geometries=geojson";
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error("router returned status " + response.status);
+            }
+
+            const data = await response.json();
+            if (!data.routes || data.routes.length === 0) {
+                throw new Error("no road route found between these points");
+            }
+
+            const best = data.routes[0];
+
+            // GeoJSON gives [longitude, latitude]; Leaflet wants the reverse
+            const points = best.geometry.coordinates.map(function (pair) {
+                return [pair[1], pair[0]];
+            });
+
+            return {
+                points: points,
+                distanceMeters: Math.round(best.distance),
+                durationSeconds: Math.round(best.duration)
+            };
+        }
+
+        function clearRoute() {
+            routeLayers.forEach(function (layer) { map.removeLayer(layer); });
+            routeLayers = [];
+        }
+
+        function drawRoadRoute(route) {
+            clearRoute();
+            routeLayers.push(L.polyline(route.points, {
+                color: "#ffffff", weight: 8, opacity: 0.9
+            }).addTo(map));
+            routeLayers.push(L.polyline(route.points, {
+                color: "#1f6feb", weight: 5, opacity: 0.95
+            }).addTo(map));
+        }
+
+        async function showNearestResult(userLat, userLon, facility, myLabel, matchLevel) {
+            const myToken = ++searchToken;
+
+            if (userMarker) { map.removeLayer(userMarker); }
+            if (userLine) { map.removeLayer(userLine); }
+            clearRoute();
+
+            userMarker = L.circleMarker([userLat, userLon], {
+                radius: 7,
+                color: "#1f6feb",
+                weight: 3,
+                fillColor: "#1f6feb",
+                fillOpacity: 0.9
+            }).addTo(map).bindPopup("You are here: " + escapeHtml(myLabel || "my location"));
+
+            userLine = L.polyline(
+                [[userLat, userLon], [facility.latitude, facility.longitude]],
+                { color: "#6b7280", weight: 2, dashArray: "5 6", opacity: 0.8 }
+            ).addTo(map);
+
+            finderBox.hidden = false;
+            finderBox.classList.remove("error");
+            finderBox.innerHTML =
+                "<h4>" + escapeHtml(facility.name) + "</h4>" +
+                "<p>Nearest to: " + escapeHtml(myLabel || "your location") + "</p>" +
+                "<p>" + escapeHtml(facility.category) + " &bull; " +
+                    formatDistance(facility.distance_meters) + " away (" +
+                    facility.distance_meters + " m)</p>" +
+                "<p>Phone: " + escapeHtml(facility.phone || "not listed") + "</p>" +
+                (matchLevel
+                    ? "<p class=\"match-level\">Address matched by: " + escapeHtml(matchLevel) + "</p>"
+                    : "") +
+                "<p class=\"route-info\" id=\"route-info\">Working out the driving track...</p>" +
+                "<button id=\"show-nearest\" type=\"button\">Show the track</button>";
+
+            document.getElementById("show-nearest").addEventListener("click", function () {
+                if (routeLayers.length > 0) {
+                    map.fitBounds(L.featureGroup(routeLayers).getBounds().pad(0.2));
+                } else {
+                    map.setView([facility.latitude, facility.longitude], 15);
+                }
+                if (markersById[facility.id]) {
+                    markersById[facility.id].openPopup();
+                }
+            });
+
+            map.fitBounds(L.latLngBounds(
+                [[userLat, userLon], [facility.latitude, facility.longitude]]
+            ).pad(0.35));
+
+            const routeInfo = document.getElementById("route-info");
+
+            try {
+                const route = await getRoadRoute(
+                    userLat, userLon, facility.latitude, facility.longitude
+                );
+
+                if (myToken !== searchToken) { return; }
+
+                drawRoadRoute(route);
+
+                if (routeInfo) {
+                    const roadKm = (route.distanceMeters / 1000).toFixed(1);
+                    const minutes = Math.max(1, Math.round(route.durationSeconds / 60));
+                    routeInfo.textContent = "Driving track: " + roadKm +
+                        " km, about " + minutes + " min by car.";
+                    routeInfo.classList.remove("muted");
+                }
+
+                map.fitBounds(L.polyline(route.points).getBounds().pad(0.2));
+
+            } catch (error) {
+                if (routeInfo) {
+                    routeInfo.textContent = "Driving track unavailable - the dashed " +
+                        "line shows the straight-line distance.";
+                    routeInfo.classList.add("muted");
+                }
+                console.warn("OSRM routing failed:", error);
+            }
+        }
+
+        // Route from the green start dot to a pin the user clicked
+        function routeToFacility(facility) {
+            if (!startPoint) { return; }
+
+            const straight = Math.round(haversineMeters(
+                startPoint.lat, startPoint.lon, facility.latitude, facility.longitude
+            ));
+
+            // The same result card is used as after a nearest search. The
+            // distance is worked out here, because we clicked the pin
+            // instead of asking the database for the nearest one.
+            showNearestResult(
+                startPoint.lat, startPoint.lon,
+                {
+                    id: facility.id,
+                    name: facility.name,
+                    category: facility.category,
+                    phone: facility.phone,
+                    latitude: facility.latitude,
+                    longitude: facility.longitude,
+                    distance_meters: straight
+                },
+                startLabel, "the pin you clicked"
+            );
+        }
+
+        async function findNearest(userLat, userLon, category, myLabel, matchLevel) {
+            showFinderMessage("Searching for the nearest facility...", false);
+
+            try {
+                const params = new URLSearchParams({ lat: userLat, lon: userLon });
+                if (category) { params.set("category", category); }
+
+                const response = await fetch("/api/nearest?" + params.toString());
+                const answer = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(answer.error || ("Server returned " + response.status));
+                }
+
+                await showNearestResult(Number(userLat), Number(userLon), answer, myLabel, matchLevel);
+
+            } catch (error) {
+                showFinderMessage("Could not search: " + error.message, true);
+                console.error("Failed to load /api/nearest:", error);
+            }
+        }
+
+        async function searchMyAddress() {
+            showFinderMessage("Looking your place up...", false);
+
+            try {
+                const me = await locateMyAddress();
+
+                // The searched place becomes the start dot of the route
+                markStart(me.lat, me.lon, me.label);
+                await findNearest(me.lat, me.lon, currentFilter, me.label, me.level);
+            } catch (error) {
+                showFinderMessage(error.message, true);
+            }
+        }
+
+        document.getElementById("search-btn").addEventListener("click", searchMyAddress);
+
+        [streetInput, numberInput].forEach(function (input) {
+            input.addEventListener("keydown", function (event) {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    searchMyAddress();
+                }
+            });
+        });
+
+        document.getElementById("locate-btn").addEventListener("click", function () {
+            if (!navigator.geolocation) {
+                showFinderMessage("This browser does not support location sharing. Please open the page in Chrome or Edge.", true);
+                return;
+            }
+
+            showFinderMessage("Asking the browser for your location...", false);
+
+            navigator.geolocation.getCurrentPosition(
+                function (position) {
+                    const lat = position.coords.latitude.toFixed(6);
+                    const lon = position.coords.longitude.toFixed(6);
+
+                    // The GPS position becomes both the green start dot and
+                    // the text in the search box, so it can be searched again
+                    setStartPoint(Number(lat), Number(lon), "my current location");
+
+                    findNearest(lat, lon, currentFilter, "my current location", "GPS");
+                },
+                function (error) {
+                    showFinderMessage("Could not get your location (" + error.message +
+                        "). Please allow location access for this page and try again.", true);
+                }
+            );
+        });
+
+        loadFacilities();
+    </script>
+</body>
+</html>

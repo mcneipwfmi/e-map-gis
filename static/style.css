@@ -1,0 +1,443 @@
+/* ============================================================
+   style.css
+   IS 467 - Emergency Services & Pharmacy Coverage Buffer System
+
+   Layout: a header on top, then the map filling the whole screen.
+   The address assistant (governorate -> city -> area -> street ->
+   number) floats over the map in a single panel.
+   ============================================================ */
+
+/* ---------- Page basics ---------- */
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    color: #1f2a37;
+    background: #f4f6f8;
+}
+
+/* ---------- Top header ---------- */
+.app-header {
+    background: linear-gradient(90deg, #123a63, #1f6feb);
+    color: #ffffff;
+    padding: 14px 22px;
+}
+
+.app-header h1 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: 0.2px;
+}
+
+.app-header p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: #d7e6ff;
+}
+
+/* ---------- Map area ---------- */
+.dashboard {
+    flex: 1;
+    display: flex;
+    min-height: 0;           /* lets the map fill the remaining height */
+    position: relative;      /* anchor for the floating panel */
+}
+
+#map {
+    flex: 1;
+    height: 100%;
+    min-width: 0;
+}
+
+/* Popup content */
+.leaflet-popup-content {
+    margin: 12px 14px;
+}
+
+.leaflet-popup-content h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    color: #123a63;
+}
+
+.leaflet-popup-content p {
+    margin: 2px 0;
+    font-size: 13px;
+}
+
+/* ---------- Floating address assistant ---------- */
+.finder-panel {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 900;
+    width: min(430px, calc(100% - 28px));
+    max-height: calc(100% - 28px);
+    overflow-y: auto;
+    padding: 14px;
+    background: #ffffff;
+    border: 1px solid #dde3ea;
+    border-radius: 10px;
+    box-shadow: 0 10px 26px rgba(15, 35, 60, 0.18);
+}
+
+.finder-panel h2 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    color: #123a63;
+}
+
+.finder-panel .hint {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: #64748b;
+}
+
+/* The five numbered questions */
+.wizard {
+    display: flex;
+    flex-direction: column;
+}
+
+.wizard label {
+    margin: 6px 0 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #334155;
+}
+
+.wizard label .optional {
+    font-weight: 400;
+    color: #94a3b8;
+}
+
+.wizard select,
+.wizard input {
+    width: 100%;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #1f2a37;
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 8px;
+}
+
+.wizard select:disabled {
+    color: #94a3b8;
+    background: #f1f5f9;
+}
+
+.wizard select:focus,
+.wizard input:focus {
+    outline: none;
+    border-color: #1f6feb;
+    box-shadow: 0 0 0 2px rgba(31, 111, 235, 0.15);
+}
+
+/* Type-ahead list under the city / district field */
+.search-row {
+    position: relative;
+}
+
+.suggestions {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 950;
+    margin: 0;
+    padding: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    list-style: none;
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 8px;
+    box-shadow: 0 8px 18px rgba(15, 35, 60, 0.14);
+}
+
+.suggestions li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 8px;
+    font-size: 12px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.suggestions li:hover,
+.suggestions li.active {
+    background: #eef4ff;
+}
+
+.suggestions li small {
+    flex-shrink: 0;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #94a3b8;
+}
+
+/* Category + buttons row */
+.search-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.search-controls select {
+    padding: 7px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    color: #1f2a37;
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 7px;
+}
+
+.search-controls select:focus {
+    outline: none;
+    border-color: #1f6feb;
+}
+
+.search-controls button,
+.finder-result button {
+    padding: 7px 12px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+    background: #1f6feb;
+    border: 1px solid #1f6feb;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.search-controls button:hover,
+.finder-result button:hover {
+    background: #185bc4;
+}
+
+.search-controls button.secondary {
+    color: #1f6feb;
+    background: #ffffff;
+}
+
+.search-controls button.secondary:hover {
+    background: #eef4ff;
+}
+
+/* ---------- Answer box ---------- */
+.finder-result {
+    margin-top: 10px;
+    padding: 10px;
+    font-size: 12px;
+    background: #f1f6ff;
+    border: 1px solid #c7d9f5;
+    border-radius: 8px;
+}
+
+.finder-result h4 {
+    margin: 0 0 4px;
+    font-size: 13px;
+    color: #123a63;
+}
+
+.finder-result p {
+    margin: 0 0 4px;
+    color: #475569;
+}
+
+.finder-result .match-level {
+    font-size: 11px;
+    color: #64748b;
+}
+
+/* The driving-track line (written once the route comes back) */
+.finder-result .route-info {
+    margin-top: 8px;
+    padding-top: 6px;
+    color: #123a63;
+    font-weight: 600;
+    border-top: 1px dashed #c7d9f5;
+}
+
+.finder-result .route-info.muted {
+    color: #64748b;
+    font-weight: 500;
+}
+
+.finder-result.error {
+    color: #b42318;
+    background: #fef3f2;
+    border-color: #f3c1bd;
+}
+
+.finder-result button {
+    width: 100%;
+    margin-top: 6px;
+}
+
+/* ---------- Map filter chips (all / hospitals / pharmacies) ---------- */
+.map-filter {
+    margin: 0 0 10px;
+    padding: 8px 9px;
+    background: #f7f9fc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+.filter-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #64748b;
+}
+
+.filter-chips {
+    display: flex;
+    gap: 6px;
+}
+
+.filter-chips .chip {
+    flex: 1;
+    padding: 6px 4px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #334155;
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    border-radius: 20px;
+    cursor: pointer;
+}
+
+.filter-chips .chip:hover {
+    color: #1f6feb;
+    border-color: #1f6feb;
+}
+
+.filter-chips .chip.active {
+    color: #ffffff;
+    background: #1f6feb;
+    border-color: #1f6feb;
+}
+
+.facility-count {
+    margin: 6px 0 0;
+    font-size: 11px;
+    color: #64748b;
+}
+
+/* ---------- Start point: "pick on the map" + green dot ---------- */
+.start-point {
+    margin: 0 0 10px;
+}
+
+.start-point button {
+    width: 100%;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #0f7a46;
+    background: #e8f7ef;
+    border: 1px solid #a9e0c4;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.start-point button:hover {
+    background: #d7f0e3;
+}
+
+.start-point button.active {
+    color: #ffffff;
+    background: #0f9d58;
+    border-color: #0f9d58;
+}
+
+.start-info {
+    margin: 6px 0 0;
+    padding: 6px 8px;
+    font-size: 12px;
+    color: #0b5132;
+    background: #f0fbf5;
+    border: 1px solid #bfe8d2;
+    border-radius: 7px;
+}
+
+.start-info button {
+    float: right;
+    padding: 1px 7px;
+    font-family: inherit;
+    font-size: 11px;
+    color: #0b5132;
+    background: #ffffff;
+    border: 1px solid #bfe8d2;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+/* The green dot itself, and the crosshair while picking */
+.start-pin {
+    background: transparent;
+    border: none;
+}
+
+#map.picking {
+    cursor: crosshair;
+}
+
+/* ---------- Facility pins: red hospital, blue pharmacy ---------- */
+/* Leaflet's divIcon wraps the pin in a white box by default - remove it */
+.facility-pin {
+    background: transparent;
+    border: none;
+}
+
+/* The little coloured dot next to "Category:" in the popup */
+.category-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+
+/* ---------- Small screens: panel above the map ---------- */
+@media (max-width: 800px) {
+    .dashboard {
+        flex-direction: column;
+    }
+
+    #map {
+        min-height: 300px;
+    }
+
+    .finder-panel {
+        position: static;
+        order: -1;
+        width: auto;
+        max-height: none;
+        margin: 10px 12px 0;
+        box-shadow: none;
+    }
+}

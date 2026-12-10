@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>E Map - project cards</title>
+<style>
+    /* Five simple cards stacked on top of each other. Each card is
+       exactly 520 x 700 px so it can be screenshotted on its own. */
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #e9eef6; }
+    body { font-family: "Segoe UI", Tahoma, sans-serif; color: #1b2430; }
+
+    .card {
+        width: 520px;
+        height: 700px;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .card-head {
+        background: linear-gradient(135deg, #1f6feb, #12457f);
+        color: #ffffff;
+        padding: 16px 20px 14px;
+    }
+    .brand { font-size: 12px; letter-spacing: 2px; opacity: 0.85; }
+    .card-head h1 { margin: 6px 0 2px; font-size: 23px; line-height: 1.2; }
+    .card-head p { margin: 0; font-size: 12px; opacity: 0.9; }
+
+    .card-body { padding: 14px 18px; flex: 1; }
+    .card-body h2 {
+        font-size: 12px; text-transform: uppercase; letter-spacing: 1px;
+        color: #1f6feb; margin: 12px 0 6px;
+    }
+    .card-body h2:first-child { margin-top: 0; }
+    ul { margin: 0 0 6px; padding-left: 17px; }
+    li { font-size: 12.2px; line-height: 1.42; margin-bottom: 4px; }
+    b { color: #0f2b52; }
+
+    .files {
+        background: #f3f6fb; border-left: 3px solid #1f6feb;
+        padding: 8px 10px; font-size: 11.5px; line-height: 1.5;
+        font-family: Consolas, "Courier New", monospace; color: #123; margin-bottom: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    th { text-align: left; background: #eef3fb; color: #0f2b52; padding: 5px 6px; border-bottom: 1px solid #d6e0ef; }
+    td { padding: 3px 6px; border-bottom: 1px solid #eef1f6; vertical-align: top; }
+    table + h2 { margin-top: 14px; }
+    td code { font-family: Consolas, "Courier New", monospace; color: #12457f; }
+
+    .card-foot {
+        border-top: 1px solid #e5eaf2; padding: 8px 20px;
+        font-size: 10.5px; color: #667085; display: flex; justify-content: space-between;
+    }
+    .num { font-weight: 700; color: #1f6feb; }
+</style>
+</head>
+<body>
+
+<!-- ================= CARD 1: the project ================= -->
+<section class="card">
+    <div class="card-head">
+        <div class="brand">E MAP &nbsp;|&nbsp; IS 467</div>
+        <h1>What is this project?</h1>
+        <p>Emergency Services &amp; Pharmacy Coverage Buffer System</p>
+    </div>
+    <div class="card-body">
+        <h2>The idea</h2>
+        <ul>
+            <li>A web map of <b>1,244 emergency facilities in Egypt</b>
+                (685 hospitals + 559 pharmacies) stored in a real database.</li>
+            <li>You tell the site where you are and it answers:
+                <b>"which hospital / pharmacy is closest to me?"</b>,
+                how far it is in a straight line, and the
+                <b>driving track</b> to reach it.</li>
+            <li>The address assistant asks for governorate, then the
+                <b>city / district typed with live suggestions</b>, then an
+                optional street and building number.</li>
+            <li>Filter by <b>Any facility / Hospital / Pharmacy</b>, or press
+                <b>"Use my location"</b> to take the position from the browser's GPS.</li>
+            <li>Every facility has a clickable card (name, category, phone)
+                on the map.</li>
+        </ul>
+        <h2>The four layers of the system</h2>
+        <ul>
+            <li><b>Frontend</b> &ndash; HTML5 + CSS3 + Vanilla JS + Leaflet map.</li>
+            <li><b>Backend</b> &ndash; Python 3 with the Flask web framework.</li>
+            <li><b>Database</b> &ndash; Microsoft SQL Server 2022, read with pyodbc.</li>
+            <li><b>Outside services</b> &ndash; OpenStreetMap tiles, Nominatim
+                (address lookup), OSRM (driving route).</li>
+        </ul>
+    </div>
+    <div class="card-foot"><span>E Map &ndash; university project</span><span class="num">1 / 5</span></div>
+</section>
+
+<!-- ================= CARD 2: frontend ================= -->
+<section class="card">
+    <div class="card-head">
+        <div class="brand">E MAP &nbsp;|&nbsp; IS 467</div>
+        <h1>Frontend</h1>
+        <p>HTML5 + CSS3 + Vanilla JavaScript + Leaflet 1.9.4</p>
+    </div>
+    <div class="card-body">
+        <div class="files">templates/index.html &nbsp;-&nbsp; page, map and all JavaScript
+static/style.css &nbsp;-&nbsp; colours, floating panel, suggestion list</div>
+        <h2>What the browser does</h2>
+        <ul>
+            <li>Flask renders <b>index.html</b> through Jinja, so the page and
+                the Python server stay in one project.</li>
+            <li><b>Leaflet</b> draws the OpenStreetMap tiles, one marker per
+                facility, the blue "you are here" dot, the dashed straight
+                line and the driving track polyline.</li>
+            <li><b>fetch()</b> talks to the two JSON endpoints; no page reload
+                is ever needed.</li>
+            <li>The suggestion list is filtered <b>inside the browser</b>, so
+                typing feels instant and needs no server call.</li>
+            <li>Small screens: the panel floats over the map and the map
+                keeps the rest of the window.</li>
+        </ul>
+        <h2>Main JavaScript functions</h2>
+        <table>
+            <tr><th>Function</th><th>Job</th></tr>
+            <tr><td><code>loadFacilities()</code></td><td>GET /api/facilities, then draws the markers</td></tr>
+            <tr><td><code>drawFacility()</code></td><td>marker + popup card for one facility</td></tr>
+            <tr><td><code>findPlaceSuggestions()</code></td><td>filters the governorate place list while typing</td></tr>
+            <tr><td><code>chooseSuggestion()</code></td><td>stores the chosen city / district</td></tr>
+            <tr><td><code>geocodePlace()</code></td><td>asks Nominatim for coordinates</td></tr>
+            <tr><td><code>findNearest()</code></td><td>calls /api/nearest with lat, lon, category</td></tr>
+            <tr><td><code>showNearestResult()</code></td><td>writes the result card and the markers</td></tr>
+            <tr><td><code>getRoadRoute()</code></td><td>calls OSRM for the driving track</td></tr>
+            <tr><td><code>drawRoadRoute()</code></td><td>draws the thick blue line</td></tr>
+        </table>
+    </div>
+    <div class="card-foot"><span>E Map &ndash; frontend layer</span><span class="num">2 / 5</span></div>
+</section>
+
+<!-- ================= CARD 3: backend ================= -->
+<section class="card">
+    <div class="card-head">
+        <div class="brand">E MAP &nbsp;|&nbsp; IS 467</div>
+        <h1>Backend</h1>
+        <p>Python 3 + Flask + pyodbc, started with <i>python app.py</i></p>
+    </div>
+    <div class="card-body">
+        <div class="files">app.py &nbsp;-&nbsp; the whole server, 258 lines</div>
+        <h2>The three routes</h2>
+        <table>
+            <tr><th>Route</th><th>What it returns</th></tr>
+            <tr><td><code>GET /</code></td>
+                <td>the dashboard page (render_template)</td></tr>
+            <tr><td><code>GET /api/facilities</code></td>
+                <td>all 1,244 facilities as JSON</td></tr>
+            <tr><td><code>GET /api/nearest?lat&amp;lon&amp;category</code></td>
+                <td>the single closest facility + distance in meters</td></tr>
+        </table>
+        <h2>Its functions</h2>
+        <ul>
+            <li><b>build_connection_string()</b> &ndash; builds the ODBC string for
+                <i>localhost\SQLEXPRESS</i>, database <i>GIS_Emergency_DB</i>,
+                ODBC Driver 17 for SQL Server, Windows authentication.</li>
+            <li><b>get_db_connection()</b> &ndash; opens the pyodbc connection
+                (5 second timeout).</li>
+            <li><b>home()</b> &ndash; serves the page.</li>
+            <li><b>get_facilities()</b> &ndash; one SELECT ordered by id, rows turned
+                into dictionaries with cursor.description and jsonify().</li>
+            <li><b>get_nearest()</b> &ndash; checks the parameters, then runs the
+                Haversine SELECT with <b>TOP 1 ... ORDER BY distance</b>.</li>
+        </ul>
+        <h2>Input checking &amp; errors</h2>
+        <ul>
+            <li>lat / lon must be numbers and inside the real ranges
+                (-90..90, -180..180) &rarr; otherwise <b>400</b>.</li>
+            <li>category must be Hospital, Pharmacy or empty &rarr; otherwise <b>400</b>.</li>
+            <li>No row found &rarr; <b>404</b>; a database problem &rarr; <b>500</b>
+                with a short message to the browser and the details printed
+                in the VS Code terminal.</li>
+        </ul>
+    </div>
+    <div class="card-foot"><span>E Map &ndash; backend layer</span><span class="num">3 / 5</span></div>
+</section>
+
+<!-- ================= CARD 4: database ================= -->
+<section class="card">
+    <div class="card-head">
+        <div class="brand">E MAP &nbsp;|&nbsp; IS 467</div>
+        <h1>Database</h1>
+        <p>Microsoft SQL Server 2022 &middot; database GIS_Emergency_DB</p>
+    </div>
+    <div class="card-body">
+        <div class="files">database.sql &nbsp;-&nbsp; creates the database, the table
+and all 1,244 sample rows (re-runnable)</div>
+        <h2>Table dbo.EmergencyFacilities</h2>
+        <table>
+            <tr><th>Column</th><th>Type</th><th>Meaning</th></tr>
+            <tr><td><code>id</code></td><td>INT, PK</td><td>row number</td></tr>
+            <tr><td><code>name</code></td><td>NVARCHAR(100)</td><td>facility name</td></tr>
+            <tr><td><code>category</code></td><td>NVARCHAR(50)</td><td>CHECK: Hospital / Pharmacy</td></tr>
+            <tr><td><code>phone</code></td><td>NVARCHAR(30)</td><td>contact number</td></tr>
+            <tr><td><code>latitude</code></td><td>FLOAT</td><td>Y, WGS84 degrees</td></tr>
+            <tr><td><code>longitude</code></td><td>FLOAT</td><td>X, WGS84 degrees</td></tr>
+            <tr><td><code>buffer_radius_meters</code></td><td>INT</td><td>service radius, CHECK &gt; 0</td></tr>
+        </table>
+        <h2>The data</h2>
+        <ul>
+            <li><b>1,244 rows</b>: 685 hospitals + 559 pharmacies.</li>
+            <li>Coverage: latitude 22.34&deg; &ndash; 31.61&deg;, longitude
+                25.52&deg; &ndash; 34.90&deg; (Cairo, Giza, Alexandria, the Delta,
+                Upper Egypt, the canal cities and the coasts).</li>
+            <li>Two CHECK constraints keep the data clean: only the two
+                categories, and a radius greater than zero.</li>
+        </ul>
+        <h2>Distance inside SQL</h2>
+        <ul>
+            <li>The nearest-facility query uses the <b>Haversine formula</b>
+                (6371000.0 = Earth radius in meters) with RADIANS / SIN / COS /
+                ASIN and POWER, then sorts by that value.</li>
+        </ul>
+    </div>
+    <div class="card-foot"><span>E Map &ndash; database layer</span><span class="num">4 / 5</span></div>
+</section>
+
+<!-- ================= CARD 5: functions used ================= -->
+<section class="card">
+    <div class="card-head">
+        <div class="brand">E MAP &nbsp;|&nbsp; IS 467</div>
+        <h1>Functions &amp; services used</h1>
+        <p>Everything the project relies on, layer by layer</p>
+    </div>
+    <div class="card-body">
+        <h2>Backend (Python / Flask)</h2>
+        <ul>
+            <li><b>Flask</b>: @app.route, render_template, request.args, jsonify.</li>
+            <li><b>pyodbc</b>: connect, cursor, execute, fetchall, fetchone,
+                description, close.</li>
+            <li>My own functions: build_connection_string, get_db_connection,
+                home, get_facilities, get_nearest.</li>
+        </ul>
+        <h2>SQL used</h2>
+        <ul>
+            <li>SELECT with ORDER BY, TOP 1, WHERE, and the Haversine
+                expression (RADIANS, SIN, COS, ASIN, SQRT, POWER).</li>
+        </ul>
+        <h2>Frontend (JavaScript)</h2>
+        <ul>
+            <li><b>Leaflet</b>: L.map, L.tileLayer, L.marker, L.circleMarker,
+                L.polyline, L.latLngBounds, fitBounds, bindPopup.</li>
+            <li><b>Browser</b>: fetch, URLSearchParams, async / await,
+                navigator.geolocation, addEventListener, setTimeout.</li>
+            <li>My own functions: loadFacilities, drawFacility,
+                rememberAreaCentres, findPlaceSuggestions, renderSuggestions,
+                chooseSuggestion, geocodePlace, locateMyAddress, findNearest,
+                showNearestResult, getRoadRoute, drawRoadRoute, clearRoute,
+                formatDistance, addressLine, showFinderMessage.</li>
+        </ul>
+        <h2>Outside services (no API key needed)</h2>
+        <table>
+            <tr><th>Service</th><th>Used for</th></tr>
+            <tr><td><code>OpenStreetMap tiles</code></td><td>the map picture</td></tr>
+            <tr><td><code>Nominatim</code></td><td>turning an address into lat / lon (countrycodes=eg)</td></tr>
+            <tr><td><code>OSRM</code></td><td>the driving track, its distance and time</td></tr>
+        </table>
+    </div>
+    <div class="card-foot"><span>E Map &ndash; functions</span><span class="num">5 / 5</span></div>
+</section>
+
+<script>
+    /* Opening the page with ?card=2 keeps only that one card, so each card
+       can be saved as its own picture. Without the parameter all five show. */
+    const wanted = Number((location.search.match(/card=(\d)/) || [])[1]);
+    if (wanted >= 1 && wanted <= 5) {
+        document.querySelectorAll(".card").forEach(function (card, index) {
+            if (index + 1 !== wanted) { card.remove(); }
+        });
+        document.body.style.background = "#ffffff";
+    }
+</script>
+
+</body>
+</html>
